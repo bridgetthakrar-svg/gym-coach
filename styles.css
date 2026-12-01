@@ -60,6 +60,7 @@ h2 { font-size: 20px; margin: 20px 0 8px; }
 /* Live session */
 .sbar { display: flex; justify-content: space-between; align-items: center; background: var(--card); border-radius: 14px; padding: 12px 16px; font-size: 16px; }
 .sbar b { font-size: 26px; font-variant-numeric: tabular-nums; }
+.sbar b.overtime { color: var(--warn); }
 .over { background: var(--warn); color: #fff; border-radius: 10px; padding: 10px; margin-top: 10px; text-align: center; font-weight: 600; }
 .setcard, .rest { background: var(--card); border-radius: 18px; padding: 18px; margin-top: 12px; }
 .setcard h2 { margin: 0; font-size: 24px; }

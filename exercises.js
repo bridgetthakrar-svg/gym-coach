@@ -3,6 +3,7 @@
 //  kind:    'barbell'  = 15 kg bar + plates (weight shown is the total)
 //           'landmine' = weight is the plates loaded on the bar end (0 = bar only)
 //           'dumbbell' = weight of one dumbbell
+//           'bodyweight' = no equipment (progress by reps)
 //           'bag'      = heavy bag rounds (progress by time/rounds, not load)
 //  role:    'main' = heavy barbell lift (3–4 sets x 4–6 reps), 'acc' = accessory (3 x 8–12)
 //  fav:     true = picked about twice as often
@@ -49,6 +50,15 @@ const EXERCISES = {
   db_goblet_squat: { name: 'Goblet squat', kind: 'dumbbell', role: 'acc', start: 12, muscles: 'Quads, glutes',
     cues: ['Hold one dumbbell at your chest', 'Sit down between your heels', 'Chest up, drive through mid-foot'],
     video: 'goblet squat form' },
+  db_rdl: { name: 'Dumbbell Romanian deadlift', kind: 'dumbbell', role: 'acc', start: 12, muscles: 'Hamstrings, glutes',
+    cues: ['Dumbbells close to your legs', 'Soft knees, push your hips back, flat back', 'Stand tall by squeezing your glutes'],
+    video: 'dumbbell romanian deadlift form' },
+  db_split_squat: { name: 'Dumbbell split squat', kind: 'dumbbell', role: 'acc', perSide: true, start: 8, muscles: 'Quads, glutes',
+    cues: ['Long stance, back heel up', 'Drop the back knee straight down', 'Drive up through the front foot'],
+    video: 'dumbbell split squat form' },
+  push_up: { name: 'Push-up', kind: 'bodyweight', role: 'acc', start: 0, muscles: 'Chest, shoulders, triceps',
+    cues: ['Hands under shoulders, body in one straight line', 'Lower until your chest is a fist off the floor', 'Can\'t get 8? Do them from your knees'],
+    video: 'push up form' },
   bag: { name: 'Heavy bag rounds', kind: 'bag', role: 'bag', muscles: 'Conditioning',
     cues: ['Hands up, chin down', 'Hard combos, then move, keep breathing', 'Sharp, not sloppy: ease off if form fades'],
     video: 'heavy bag conditioning rounds' },
@@ -57,14 +67,18 @@ const EXERCISES = {
 // ===== Session templates =====
 // main + one partner (different muscles) are alternated set by set (pair A).
 // Then either a second pair (pair B) or heavy bag rounds as a finisher.
+// ONE BAR: the barbell and landmine share the same bar, so each pair uses the bar
+// for at most one exercise; its partner is dumbbells or bodyweight. The bar moves
+// once, between pair A and pair B. (The planner also enforces this.)
 const TEMPLATES = {
-  upper: { label: 'Upper', main: 'bench', partners: ['hip_thrust', 'lm_row', 'lm_squat'],
-    pairs: [['lm_press', 'lm_row'], ['db_shoulder_press', 'db_row'], ['lm_press', 'lm_rotation'], ['db_row', 'lm_rotation']], finisher: false },
-  lower: { label: 'Lower', main: 'squat', partners: ['lm_press', 'lm_row', 'db_row'],
-    pairs: [['hip_thrust', 'lm_rotation'], ['lm_reverse_lunge', 'lm_press'], ['lm_rdl', 'db_shoulder_press'], ['db_goblet_squat', 'lm_row']], finisher: false },
-  full: { label: 'Full + bag', main: 'deadlift', partners: ['lm_press', 'db_shoulder_press'],
-    pairs: [['lm_squat', 'lm_row'], ['hip_thrust', 'lm_press'], ['lm_reverse_lunge', 'lm_rotation']], finisher: true },
+  upper: { label: 'Upper', main: 'bench', partners: ['db_row', 'db_rdl', 'db_split_squat'],
+    pairs: [['lm_press', 'db_row'], ['lm_row', 'db_shoulder_press'], ['lm_rotation', 'push_up'], ['lm_press', 'db_rdl']], finisher: false },
+  lower: { label: 'Lower', main: 'squat', partners: ['db_shoulder_press', 'db_row', 'push_up'],
+    pairs: [['hip_thrust', 'db_shoulder_press'], ['lm_reverse_lunge', 'db_row'], ['lm_rdl', 'push_up'], ['lm_squat', 'db_row'], ['lm_press', 'db_goblet_squat']], finisher: false },
+  full: { label: 'Full + bag', main: 'deadlift', partners: ['db_shoulder_press', 'push_up', 'db_row'],
+    pairs: [['lm_squat', 'push_up'], ['hip_thrust', 'db_row'], ['lm_reverse_lunge', 'db_shoulder_press'], ['lm_rotation', 'db_goblet_squat']], finisher: true },
 };
+const usesBar = id => ['barbell', 'landmine'].includes(EXERCISES[id].kind);
 
 // ===== Warm-up and cool-down (30 seconds each) =====
 function warmupMoves(mainName) {

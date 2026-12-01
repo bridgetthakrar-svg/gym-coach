@@ -38,6 +38,7 @@ const videoUrl = ex => 'https://www.youtube.com/results?search_query=' + encodeU
 function weightText(exId, w) {
   const ex = EXERCISES[exId];
   if (ex.kind === 'bag') return '';
+  if (ex.kind === 'bodyweight') return 'bodyweight';
   if (ex.kind === 'landmine') return w === 0 ? 'bar only' : w + ' kg on the end';
   if (ex.kind === 'dumbbell') return w + ' kg';
   return w + ' kg';
@@ -52,6 +53,15 @@ function targetText(it) {
   const ex = EXERCISES[it.ex];
   if (ex.kind === 'bag') return it.sets + ' rounds × ' + it.hi + ' s';
   return it.sets + ' × ' + it.lo + '–' + it.hi + (ex.perSide ? ' each side' : '') + ' @ ' + weightText(it.ex, it.weight);
+}
+// The one bar moves between pair 1 and pair 2 when they use it differently
+function barMoveText(items) {
+  const a = items.find(i => i.group === 'A' && usesBar(i.ex)), b = items.find(i => i.group === 'B' && usesBar(i.ex));
+  if (!a || !b) return '';
+  const ka = EXERCISES[a.ex].kind, kb = EXERCISES[b.ex].kind;
+  if (ka === 'barbell' && kb === 'landmine') return 'move the bar to the landmine';
+  if (b.ex === 'hip_thrust') return 'take the bar out of the rack for hip thrusts';
+  return '';
 }
 const CHANGE_BADGE = { up: ['▲', 'up'], down: ['▼', 'down'], hold: ['=', 'hold'], new: ['NEW', 'new'], reset: ['↺', 'down'], deload: ['DL', 'down'] };
 
@@ -141,7 +151,11 @@ function viewToday() {
 function planItemsHtml(plan) {
   let h = '', g = null;
   plan.items.forEach(it => {
-    if (it.group !== g) { g = it.group; h += '<div class="group">' + (g === 'A' ? 'Pair 1: alternate sets' : EXERCISES[it.ex].kind === 'bag' ? 'Finisher' : 'Pair 2: alternate sets') + '</div>'; }
+    if (it.group !== g) {
+      g = it.group;
+      const move = g === 'B' ? barMoveText(plan.items) : '';
+      h += '<div class="group">' + (g === 'A' ? 'Pair 1: alternate sets' : EXERCISES[it.ex].kind === 'bag' ? 'Finisher' : 'Pair 2: alternate sets') + (move ? ' · ' + move : '') + '</div>';
+    }
     const ex = EXERCISES[it.ex], [sym, cls] = CHANGE_BADGE[it.change] || CHANGE_BADGE.hold;
     h += '<div class="item" data-act="info" data-ex="' + it.ex + '"><div class="row"><b>' + esc(ex.name) + '</b><span class="badge ' + cls + '">' + sym + '</span></div>' +
       '<div>' + esc(targetText(it)) + (it.tempo ? ' · slow 3 s lowering' : '') + '</div>' +
@@ -169,7 +183,7 @@ function initDraft() {
   a.draft = { weight: prev ? prev.weight : it.weight, reps: prev && EXERCISES[it.ex].kind !== 'bag' ? prev.reps : it.hi };
 }
 function toStrength() { const a = state.active; a.phase = 'strength'; a.phaseEnd = Date.now() + RULES.strengthSec * 1000; save(); beep(2); render(); }
-function toCooldown() { const a = state.active; a.phase = 'cooldown'; a.phaseEnd = Date.now() + RULES.cooldownSec * 1000; a.rest = null; a.round = null; save(); beep(3); render(); }
+function toCooldown() { const a = state.active; if (a.phase === 'strength') a.overSec = Math.max(0, Math.round((Date.now() - a.phaseEnd) / 1000)); a.phase = 'cooldown'; a.phaseEnd = Date.now() + RULES.cooldownSec * 1000; a.rest = null; a.round = null; save(); beep(3); render(); }
 
 function logCurrent(reps) {
   const a = state.active, slot = curSlot(), it = a.plan.items[slot.i];
@@ -179,20 +193,11 @@ function logCurrent(reps) {
 }
 function advance() {
   const a = state.active, items = a.plan.items, now = Date.now();
-  const timeLeft = (a.phaseEnd - now) / 1000;
   const prevSlot = a.queue[a.idx];
   a.idx++;
-  if (a.idx >= a.queue.length || timeLeft <= 0) { if (a.idx < a.queue.length) a.dropped += a.queue.length - a.idx; toCooldown(); return; }
-  // Running behind? Drop sets from the end (accessories first) so the session ends on time.
-  let gap = gapSeconds(items, prevSlot, a.queue[a.idx]), dropped = 0;
-  while (a.queue.length - a.idx > 1 && estimateQueue(items, a.queue, a.idx) + gap > timeLeft + 20) {
-    let k = -1;
-    for (let j = a.queue.length - 1; j >= a.idx; j--) if (EXERCISES[items[a.queue[j].i].ex].role !== 'main') { k = j; break; }
-    if (k < 0) k = a.queue.length - 1;
-    a.queue.splice(k, 1); dropped++;
-  }
-  if (dropped) { a.dropped += dropped; ui.flash = 'Running behind: dropped ' + dropped + ' set' + (dropped > 1 ? 's' : '') + ' to finish on time'; }
-  gap = gapSeconds(items, prevSlot, a.queue[a.idx]);
+  // Every planned set stays: if time runs out you just keep going (the clock shows how far over you are).
+  if (a.idx >= a.queue.length) { toCooldown(); return; }
+  const gap = gapSeconds(items, prevSlot, a.queue[a.idx]);
   a.rest = { end: now + gap * 1000, sec: gap };
   initDraft(); save(); render();
 }
@@ -204,10 +209,11 @@ function viewSession() {
 
   const slot = curSlot(), it = a.plan.items[slot.i], ex = EXERCISES[it.ex];
   let h = '<div class="sbar"><span>Strength</span><b data-timer="phase">' + fmtTime((a.phaseEnd - Date.now()) / 1000) + '</b><span>set ' + (a.idx + 1) + '/' + a.queue.length + '</span></div>';
-  h += '<div class="over hidden" data-over>Time\'s up: finish this set, then cool-down</div>';
+  h += '<div class="over hidden" data-over>Over time: keep going, finish your sets</div>';
 
   if (a.rest && a.rest.end > Date.now()) {
     h += '<div class="rest"><div class="muted">Rest</div><div class="bigtime" data-timer="rest">' + fmtTime((a.rest.end - Date.now()) / 1000) + '</div>' +
+      (a.idx > 0 && a.plan.items[a.queue[a.idx - 1].i].group !== it.group && barMoveText(a.plan.items) ? '<div class="note">🔧 ' + esc(barMoveText(a.plan.items).replace(/^./, c => c.toUpperCase())) + '</div>' : '') +
       '<div class="upnext">Next: <b>' + esc(ex.name) + '</b><br>' + (ex.kind === 'bag' ? 'Round ' + slot.set + ' · ' + it.hi + ' s' : 'Set ' + slot.set + ' of ' + it.sets + ' · ' + esc(weightText(it.ex, a.draft.weight))) +
       (plateText(it.ex, a.draft.weight) ? '<br><span class="muted">' + plateText(it.ex, a.draft.weight) + '</span>' : '') + '</div>' +
       '<button class="btn" data-act="info" data-ex="' + it.ex + '">📖 How to do ' + esc(ex.name.toLowerCase()) + '</button>' +
@@ -226,7 +232,7 @@ function viewSession() {
     const isMain = ex.role === 'main';
     h += '<div class="muted">Set ' + slot.set + ' of ' + it.sets + ' · target ' + it.lo + '–' + it.hi + ' reps' + (ex.perSide ? ' each side' : '') + '</div>';
     h += '<div class="tip">' + (isMain ? 'Lift explosively. Stop with 1–2 good reps left. Never to failure.' : it.tempo ? 'Slow 3-second lowering on every rep.' : 'Leave 1–2 reps in the tank.') + '</div>';
-    h += '<div class="stepper"><button data-act="w" data-d="-1">−</button><div><b>' + esc(weightText(it.ex, a.draft.weight)) + '</b><span>' + (plateText(it.ex, a.draft.weight) || 'weight') + '</span></div><button data-act="w" data-d="1">+</button></div>';
+    if (ex.kind !== 'bodyweight') h += '<div class="stepper"><button data-act="w" data-d="-1">−</button><div><b>' + esc(weightText(it.ex, a.draft.weight)) + '</b><span>' + (plateText(it.ex, a.draft.weight) || 'weight') + '</span></div><button data-act="w" data-d="1">+</button></div>';
     h += '<div class="stepper"><button data-act="r" data-d="-1">−</button><div><b>' + a.draft.reps + '</b><span>reps</span></div><button data-act="r" data-d="1">+</button></div>';
     h += '<button class="btn primary big" data-act="logSet">Done ✓</button>';
   }
@@ -257,10 +263,16 @@ function tick() {
   if (a.phase === 'cooldown' && now >= a.phaseEnd && !a.cooldownBeeped) { a.cooldownBeeped = true; save(); beep(3); }
   const set = (sel, sec) => { const el = document.querySelector(sel); if (el) el.textContent = fmtTime(sec); };
   set('[data-timer="phase"]', (a.phaseEnd - now) / 1000);
+  const overtime = a.phase === 'strength' && now >= a.phaseEnd;
+  if (overtime) {
+    const el = document.querySelector('[data-timer="phase"]');
+    if (el) { el.textContent = '+' + fmtTime((now - a.phaseEnd) / 1000); el.classList.add('overtime'); }
+    if (!a.overBeeped) { a.overBeeped = true; save(); beep(3); }
+  }
   if (a.rest) set('[data-timer="rest"]', (a.rest.end - now) / 1000);
   if (a.round) set('[data-timer="round"]', (a.round.end - now) / 1000);
   const over = document.querySelector('[data-over]');
-  if (over) over.classList.toggle('hidden', !(a.phase === 'strength' && now >= a.phaseEnd));
+  if (over) over.classList.toggle('hidden', !overtime);
   const list = document.querySelector('.moves');
   if (list) {
     const elapsed = Number(list.dataset.total) - (a.phaseEnd - now) / 1000;
@@ -279,7 +291,8 @@ function viewFinish() {
   h += '<h2>Any soreness or pain?</h2>' + painChips(f.pain, 'pain');
   h += '<label class="field">Notes (optional)<textarea data-field="note" rows="2">' + esc(f.note) + '</textarea></label>';
   h += '<label class="field">Date<input type="date" data-field="date" value="' + f.date + '" max="' + todayStr() + '"></label>';
-  h += '<p class="muted small">' + a.logs.length + ' sets logged' + (a.dropped ? ', ' + a.dropped + ' skipped' : '') + '.</p>';
+  h += '<p class="muted small">' + a.logs.length + ' sets logged' + (a.dropped ? ', ' + a.dropped + ' skipped' : '') + '.' +
+    (a.overSec ? ' Strength ran ' + fmtTime(a.overSec) + ' over time.' : ' Finished on time. 👏') + '</p>';
   h += '<button class="btn primary big" data-act="saveSession"' + (f.rating ? '' : ' disabled') + '>Save workout</button>';
   h += '<button class="btn ghost" data-act="backToSession">Back</button>';
   return '<main>' + h + '</main>';
@@ -295,7 +308,7 @@ function cleanItems(items) { return items.map(({ prior, ...rest }) => rest); }
 function saveActive() {
   const a = state.active, f = a.finish;
   state.sessions.push({ id: a.id, date: f.date || a.date, type: a.plan.type, light: a.plan.light, deload: a.plan.deload, returnFromBreak: a.plan.returnFromBreak,
-    items: cleanItems(a.plan.items), sets: a.logs, rating: f.rating, pain: f.pain, note: f.note, savedAt: Date.now() });
+    items: cleanItems(a.plan.items), sets: a.logs, rating: f.rating, pain: f.pain, note: f.note, overSec: a.overSec || 0, savedAt: Date.now() });
   sortSessions();
   state.active = null;
   if (wakeLock) { wakeLock.release(); wakeLock = null; }
@@ -316,8 +329,9 @@ function viewLog() {
   h += '<h2>' + TYPE_LABEL[plan.type] + (plan.deload ? ' (deload)' : plan.light ? ' (light)' : '') + '</h2>';
   h += '<p class="muted small">Filled in with what the coach would have planned. Change anything, and clear the reps on sets you didn\'t do.</p>';
   plan.items.forEach((it, i) => {
-    const ex = EXERCISES[it.ex], bag = ex.kind === 'bag';
-    h += '<div class="card"><b>' + esc(ex.name) + '</b><div class="muted small">' + esc(targetText(it)) + '</div><table class="logtable"><tr><th>Set</th>' + (bag ? '' : '<th>' + (ex.kind === 'landmine' ? 'kg on end' : 'kg') + '</th>') + '<th>' + (bag ? 'seconds' : 'reps') + '</th></tr>';
+    const ex = EXERCISES[it.ex], bag = ex.kind === 'bag' || ex.kind === 'bodyweight'; // no weight column
+    const unit = ex.kind === 'bag' ? 'seconds' : 'reps';
+    h += '<div class="card"><b>' + esc(ex.name) + '</b><div class="muted small">' + esc(targetText(it)) + '</div><table class="logtable"><tr><th>Set</th>' + (bag ? '' : '<th>' + (ex.kind === 'landmine' ? 'kg on end' : 'kg') + '</th>') + '<th>' + unit + '</th></tr>';
     for (let s = 1; s <= it.sets; s++) h += '<tr><td>' + s + '</td>' + (bag ? '' : '<td><input inputmode="decimal" data-lw="' + i + '-' + s + '" value="' + esc(logVal('w' + i + '-' + s, it.weight)) + '"></td>') + '<td><input inputmode="numeric" data-lr="' + i + '-' + s + '" value="' + esc(logVal('r' + i + '-' + s, it.hi)) + '"></td></tr>';
     h += '</table></div>';
   });
@@ -365,7 +379,7 @@ function viewHistory() {
   if (ui.histTab === 'sessions') {
     [...state.sessions].reverse().forEach(s => {
       h += '<div class="card"><div class="row"><b>' + niceDate(s.date) + ' · ' + TYPE_LABEL[s.type] + '</b><span class="badge ' + (s.rating >= 9 ? 'down' : 'hold') + '">' + s.rating + '/10</span></div>' +
-        '<div class="muted small">' + [s.light && 'Light', s.deload && 'Deload', s.returnFromBreak && 'Return', s.loggedLater && 'Logged later', s.pain && s.pain.length && 'Pain: ' + s.pain.join(', ')].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted small">' + [s.light && 'Light', s.deload && 'Deload', s.returnFromBreak && 'Return', s.loggedLater && 'Logged later', s.overSec && fmtTime(s.overSec) + ' over time', s.pain && s.pain.length && 'Pain: ' + s.pain.join(', ')].filter(Boolean).join(' · ') + '</div>' +
         setsSummary(s) + (s.note ? '<div class="muted small">“' + esc(s.note) + '”</div>' : '') +
         '<button class="link" data-act="delSession" data-id="' + s.id + '">Delete</button></div>';
     });
@@ -395,7 +409,7 @@ function viewExercise(id) {
         const w = workingWeight({ sets: r.sets, item: {} }), reps = r.sets.filter(x => x.weight === w).map(x => x.reps);
         return { date: r.s.date, w, best: Math.max(...reps), label: niceDate(r.s.date) + ': ' + weightText(id, w) + ' × ' + reps.join(', ') };
       });
-      h += lineChart('w', 'Working weight (kg' + (ex.kind === 'landmine' ? ' on the end' : '') + ')', pts.map(p => ({ date: p.date, y: p.w, label: p.label })));
+      if (ex.kind !== 'bodyweight') h += lineChart('w', 'Working weight (kg' + (ex.kind === 'landmine' ? ' on the end' : '') + ')', pts.map(p => ({ date: p.date, y: p.w, label: p.label })));
       h += lineChart('r', 'Best reps at that weight', pts.map(p => ({ date: p.date, y: p.best, label: p.label })));
     }
   }
@@ -557,7 +571,7 @@ function exportClaude() {
   md += '- Rules: main lifts 3–4 x 4–6 with 1–2 reps in reserve; accessories 3 x 8–12; increase after hitting the top of the range on all sets two sessions running; hold after a miss, drop after two misses; no increases after a rating of 9+ or pain; weekly volume cap +10%; deload after 4 build weeks; 10% lighter after more than 7 days off\n\n';
   md += '## Sessions\n';
   state.sessions.forEach(x => {
-    md += '\n### ' + x.date + ' · ' + TYPE_LABEL[x.type] + ' · effort ' + x.rating + '/10' + (x.light ? ' · light' : '') + (x.deload ? ' · deload' : '') + (x.returnFromBreak ? ' · after a break' : '') + (x.pain && x.pain.length ? ' · PAIN: ' + x.pain.join(', ') : '') + '\n';
+    md += '\n### ' + x.date + ' · ' + TYPE_LABEL[x.type] + ' · effort ' + x.rating + '/10' + (x.light ? ' · light' : '') + (x.deload ? ' · deload' : '') + (x.returnFromBreak ? ' · after a break' : '') + (x.overSec ? ' · strength ran ' + fmtTime(x.overSec) + ' over 20 min' : '') + (x.pain && x.pain.length ? ' · PAIN: ' + x.pain.join(', ') : '') + '\n';
     (x.items || []).forEach(it => {
       const sets = (x.sets || []).filter(z => z.ex === it.ex);
       const ex = EXERCISES[it.ex];
@@ -633,9 +647,11 @@ const actions = {
 };
 document.addEventListener('click', e => {
   ensureAudio();
-  if (e.target.closest('[data-stop]') && !e.target.closest('[data-act]')) return;
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  // Taps inside the pop-up (e.g. the video link) must not count as "tap outside to close"
+  const stop = e.target.closest('[data-stop]');
+  if (stop && el.contains(stop)) return;
   e.preventDefault();
   // Keep typed notes/date on the finish screen before it re-draws
   if (state.active && state.active.finish) ['note', 'date'].forEach(f => { const i = document.querySelector('[data-field="' + f + '"]'); if (i) state.active.finish[f] = i.value; });

@@ -1,6 +1,6 @@
 // Offline support: serve saved copies, refresh them in the background.
 // After changing any app file, bump the version so phones pick up the new files.
-const CACHE = 'gym-coach-v3';
+const CACHE = 'gym-coach-v6';
 const FILES = ['./', 'index.html', 'styles.css', 'exercises.js', 'figures.js', 'rules.js', 'app.js', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });

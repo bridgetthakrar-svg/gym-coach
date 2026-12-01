@@ -13,7 +13,7 @@ const RULES = {
   acc: { sets: 3, minSets: 2, lo: 8, hi: 12, setSec: 45, perSideSetSec: 75, soloRest: 60, maxHi: 20 },
   pairARest: 70,      // gap between alternating sets in the main pair (main lift gets ~3 min)
   pairBRest: 45,      // gap between alternating sets in the second pair
-  blockChangeSec: 60, // moving from pair A to pair B / finisher
+  blockChangeSec: 90, // moving from pair A to pair B / finisher (includes moving the bar to the landmine)
 
   // Heavy bag: progress by time per round, then by rounds.
   bag: { rounds: 3, roundSec: 90, stepSec: 15, maxRoundSec: 120, maxRounds: 4, rest: 30, minRounds: 2, progressIfRatingAtMost: 7 },
@@ -177,7 +177,7 @@ function prescribe(exId, ctx, group, rest) {
         item.change = 'up';
         if (next === null) {
           item.hi = Math.min(item.hi + 2, RULES.acc.maxHi);
-          item.reason = 'Heaviest weight you have: aim for more reps';
+          item.reason = ex.kind === 'bodyweight' ? 'Top of the range twice: aim for 2 more reps' : 'Heaviest weight you have: aim for more reps';
         } else if (ex.kind === 'dumbbell' && next / w > RULES.dumbbellMaxJump) {
           if (item.baseSets < 4) { item.baseSets++; item.reason = 'The ' + next + ' kg dumbbell is a big jump, so adding a set first'; }
           else if (!item.tempo) { item.tempo = true; item.reason = 'Next: slow 3-second lowering on every rep, then the heavier dumbbell'; }
@@ -269,7 +269,8 @@ function estimateQueue(items, q, from) {
 }
 function estimateSec(items) { return estimateQueue(items, buildQueue(items), 0); }
 
-// Cut sets (never warm-up or cool-down) until the strength block fits in 20 minutes.
+// When planning: trim sets (never warm-up, cool-down or whole exercises) so the strength block aims for 20 minutes.
+// During the session nothing is dropped: if you run over, you finish anyway.
 function fitToTime(items) {
   let trimmed = false;
   while (estimateSec(items) > RULES.strengthSec) {
@@ -282,11 +283,8 @@ function fitToTime(items) {
       else if (p && p.sets > minFor(p)) cand = p;
       else if (m && m.sets > minFor(m)) cand = m;
     }
-    if (cand) { cand.sets--; cand.trimmed = true; trimmed = true; continue; }
-    const before = items.length;
-    for (let i = items.length - 1; i >= 0; i--) if (items[i].group === 'B') items.splice(i, 1);
-    if (items.length === before) break;
-    trimmed = true;
+    if (!cand) break; // every exercise at its minimum: keep them all, even if a little over
+    cand.sets--; cand.trimmed = true; trimmed = true;
   }
   return trimmed;
 }
@@ -378,11 +376,13 @@ function planSession(state, date, opts = {}) {
   const recent = new Set(ctx.lastS ? (ctx.lastS.items || []).map(i => i.ex) : []);
   const wOf = id => (EXERCISES[id].fav ? RULES.favouriteWeight : 1) * (recent.has(id) ? RULES.recentPenalty : 1);
 
-  const partner = pickWeighted(tpl.partners, wOf, rng);
+  // One bar: never pair two exercises that both need it
+  const partners = tpl.partners.filter(id => !(usesBar(id) && usesBar(tpl.main)));
+  const partner = pickWeighted(partners, wOf, rng);
   const items = [prescribe(tpl.main, ctx, 'A', RULES.pairARest), prescribe(partner, ctx, 'A', RULES.pairARest)];
   if (tpl.finisher && !ctx.light) items.push(prescribe('bag', ctx, 'B'));
   else {
-    const pairs = tpl.pairs.filter(p => !p.includes(partner) && !p.includes(tpl.main));
+    const pairs = tpl.pairs.filter(p => !p.includes(partner) && !p.includes(tpl.main) && p.filter(usesBar).length <= 1);
     const pair = pickWeighted(pairs, p => (wOf(p[0]) + wOf(p[1])) / 2, rng);
     pair.forEach(id => items.push(prescribe(id, ctx, 'B', RULES.pairBRest)));
   }
